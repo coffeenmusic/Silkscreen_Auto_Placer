@@ -53,6 +53,8 @@ var
   RotationStrategy: Integer;
   WiggleEnabled: Boolean;
   UnhideAllDesignators: Boolean;
+  AutoHideEnabled: Boolean;
+  AutoHideList: TStringList;
 
   // Obstacle cache. Rebuilt once per component; rectangles are stored with any
   // padding margins and COORD_BIAS already baked in so candidate tests are
@@ -399,6 +401,78 @@ begin
     end;
 
     Slk := Iterator.NextPCBObject;
+  end;
+  Board.BoardIterator_Destroy(Iterator);
+end;
+
+// Return the leading letters of a designator: TP12 -> TP, FID3 -> FID
+function Get_Designator_Prefix(Designator: TPCBString): TPCBString;
+var
+  i: Integer;
+  c: String;
+begin
+  result := '';
+  For i := 1 to Length(Designator) do
+  begin
+    c := Copy(Designator, i, 1);
+    if (c >= '0') and (c <= '9') then
+      Break;
+    result := result + c;
+  end;
+end;
+
+// Hide the designator of every component whose letter prefix is in the
+// user's auto-hide list (e.g. TP, MT, FID). Runs at the start of the run,
+// after the optional unhide-all, so the two compose into a clean cycle.
+procedure Auto_Hide_Designators(Dummy: Integer);
+var
+  Iterator: IPCB_BoardIterator;
+  Cmp: IPCB_Component;
+  Prefix: TPCBString;
+  i: Integer;
+  Match: Boolean;
+begin
+  if (AutoHideList = nil) or (AutoHideList.Count = 0) then
+    Exit;
+
+  Iterator := Board.BoardIterator_Create;
+  Iterator.AddFilter_ObjectSet(MkSet(eComponentObject));
+  Iterator.AddFilter_LayerSet(MkSet(eTopLayer, eBottomLayer));
+  Iterator.AddFilter_Method(eProcessAll);
+
+  Cmp := Iterator.FirstPCBObject;
+  while Cmp <> nil do
+  begin
+    if Cmp.NameOn then
+    begin
+      Prefix := LowerCase(Get_Designator_Prefix(Cmp.Name.Text));
+
+      Match := False;
+      if Prefix <> '' then
+      begin
+        For i := 0 to AutoHideList.Count - 1 do
+        begin
+          if LowerCase(AutoHideList.Get(i)) = Prefix then
+          begin
+            Match := True;
+            Break;
+          end;
+        end;
+      end;
+
+      if Match then
+      begin
+        // Center it on the part first so it sits sensibly if ever unhidden
+        Cmp.Name.BeginModify;
+        Cmp.ChangeNameAutoposition := eAutoPos_CenterCenter;
+        Cmp.Name.EndModify;
+
+        Cmp.BeginModify;
+        Cmp.NameOn := False;
+        Cmp.EndModify;
+      end;
+    end;
+    Cmp := Iterator.NextPCBObject;
   end;
   Board.BoardIterator_Destroy(Iterator);
 end;
@@ -1264,6 +1338,8 @@ var
   i, L, w: Integer;
   PlaceCnt: Integer;
   Rotation: Integer;
+  R: Integer;
+  FlipUseful: Boolean;
   Placed: Boolean;
 begin
   PlaceCnt := 0;
@@ -1272,32 +1348,45 @@ begin
     Slk := SlkList[i];
     Placed := False;
 
-    // Squareness of the component (not the text) decides if rotating is safe
-    Rect := Get_Obj_Rect(Slk.Component);
-    L := Rect.Right - Rect.Left;
-    w := Rect.Top - Rect.Bottom;
-    if w < L then
-    begin
-      w := Rect.Right - Rect.Left;
-      L := Rect.Top - Rect.Bottom;
-    end;
+    // The manual rotation flip below only survives when Rotation_Silk will not
+    // override it inside Place_Silkscreen: strategies 1-3 always dictate the
+    // rotation, and strategies 0/4/5 do so for axis-aligned components. In
+    // those cases the attempt is an exact re-run of the first pass and is
+    // guaranteed to fail again, so skip it and save a full sweep per part.
+    R := Slk.Component.Rotation;
+    FlipUseful := ((RotationStrategy = 0) or (RotationStrategy = 4) or
+      (RotationStrategy = 5)) and (R <> 0) and (R <> 90) and (R <> 180) and
+      (R <> 270) and (R <> 360);
 
-    // Silk rotations that don't match component rotations don't look right, but
-    // this is less of a concern with more square components
-    if (L > 0) and ((w / L) <= MAX_RATIO) then
+    if FlipUseful then
     begin
-      Rotation := Slk.Rotation;
-      if (Rotation = 0) or (Rotation = 180) or (Rotation = 360) then
-        Slk.Rotation := MirrorBottomRotation(Slk, 90)
-      else if (Rotation = 90) or (Rotation = 270) then
-        Slk.Rotation := MirrorBottomRotation(Slk, 0)
-      else
-        Slk.Rotation := Slk.Component.Rotation;
+      // Squareness of the component (not the text) decides if rotating is safe
+      Rect := Get_Obj_Rect(Slk.Component);
+      L := Rect.Right - Rect.Left;
+      w := Rect.Top - Rect.Bottom;
+      if w < L then
+      begin
+        w := Rect.Right - Rect.Left;
+        L := Rect.Top - Rect.Bottom;
+      end;
 
-      if Place_Silkscreen(Slk, FirstPassOffset) then
-        Placed := True
-      else
-        Slk.Rotation := Rotation; // Reset Original Rotation
+      // Silk rotations that don't match component rotations don't look right,
+      // but this is less of a concern with more square components
+      if (L > 0) and ((w / L) <= MAX_RATIO) then
+      begin
+        Rotation := Slk.Rotation;
+        if (Rotation = 0) or (Rotation = 180) or (Rotation = 360) then
+          Slk.Rotation := MirrorBottomRotation(Slk, 90)
+        else if (Rotation = 90) or (Rotation = 270) then
+          Slk.Rotation := MirrorBottomRotation(Slk, 0)
+        else
+          Slk.Rotation := Slk.Component.Rotation;
+
+        if Place_Silkscreen(Slk, FirstPassOffset) then
+          Placed := True
+        else
+          Slk.Rotation := Rotation; // Reset Original Rotation
+      end;
     end;
 
     // Still not placed: widen the offset search grid
@@ -1667,6 +1756,10 @@ begin
   if UnhideAllDesignators then
     Unhide_All_Designators(0);
 
+  // Then hide the designator families the user never wants placed (TP, FID...)
+  if AutoHideEnabled then
+    Auto_Hide_Designators(0);
+
   // Initialize silk reference designators to board origin coordinates.
   Move_Silk_Off_Board(Place_Selected);
 
@@ -1876,6 +1969,8 @@ begin
   IniFile.WriteString('General', 'PositionDelta', PositionDeltaEdt.Text);
   IniFile.WriteBool('General', 'WiggleEnabled', WiggleChk.Checked);
   IniFile.WriteBool('General', 'UnhideAllDesignators', UnhideAllChk.Checked);
+  IniFile.WriteBool('General', 'AutoHideEnabled', AutoHideChk.Checked);
+  IniFile.WriteString('General', 'AutoHideList', AutoHideEdt.Text);
 
   // I know about loops, but...
   IniFile.WriteBool('General', 'Position1', PositionsClb.Checked[0]);
@@ -1927,6 +2022,10 @@ begin
     WiggleChk.Checked);
   UnhideAllChk.Checked := IniFile.ReadBool('General', 'UnhideAllDesignators',
     UnhideAllChk.Checked);
+  AutoHideChk.Checked := IniFile.ReadBool('General', 'AutoHideEnabled',
+    AutoHideChk.Checked);
+  AutoHideEdt.Text := IniFile.ReadString('General', 'AutoHideList',
+    AutoHideEdt.Text);
 
   // I know about loops, but...
   PositionsClb.Checked[0] := IniFile.ReadString('General', 'Position1',
@@ -2008,10 +2107,16 @@ begin
   WiggleEnabled := WiggleChk.Checked;
   UnhideAllDesignators := UnhideAllChk.Checked;
 
+  AutoHideEnabled := AutoHideChk.Checked;
+  AutoHideList := TStringList.Create;
+  Split(',', StringReplace(AutoHideEdt.Text, ' ', '', rfReplaceAll),
+    AutoHideList);
+
   Main(Place_Selected, Place_OverComp, Place_Hide, Place_RestoreOriginal,
     AllowUnderList);
 
   AllowUnderList.Free;
+  AutoHideList.Free;
 
   HintLbl.Visible := False;
   HintLbl.Update;

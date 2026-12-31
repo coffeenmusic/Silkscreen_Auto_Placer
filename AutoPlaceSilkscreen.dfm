@@ -4,7 +4,7 @@ object Form_PlaceSilk: TForm_PlaceSilk
   BorderIcons = [biSystemMenu]
   BorderStyle = bsSingle
   Caption = 'Silkscreen Auto Placer'
-  ClientHeight = 450
+  ClientHeight = 478
   ClientWidth = 473
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
@@ -47,7 +47,7 @@ object Form_PlaceSilk: TForm_PlaceSilk
   end
   object HintLbl: TLabel
     Left = 136
-    Top = 430
+    Top = 458
     Width = 183
     Height = 13
     Caption = 'HALT EXECUTION: Ctrl + Pause/Break'
@@ -97,7 +97,7 @@ object Form_PlaceSilk: TForm_PlaceSilk
   end
   object BTN_Run: TButton
     Left = 367
-    Top = 401
+    Top = 429
     Width = 75
     Height = 25
     Caption = 'Run'
@@ -106,7 +106,7 @@ object Form_PlaceSilk: TForm_PlaceSilk
   end
   object ProgressBar1: TProgressBar
     Left = 12
-    Top = 403
+    Top = 431
     Width = 340
     Height = 22
     TabOrder = 4
@@ -235,5 +235,21 @@ object Form_PlaceSilk: TForm_PlaceSilk
     Height = 17
     Caption = 'Unhide All Designators'
     TabOrder = 16
+  end
+  object AutoHideChk: TCheckBox
+    Left = 16
+    Top = 400
+    Width = 100
+    Height = 17
+    Caption = 'Auto-Hide:'
+    TabOrder = 17
+  end
+  object AutoHideEdt: TEdit
+    Left = 120
+    Top = 398
+    Width = 320
+    Height = 21
+    TabOrder = 18
+    Text = 'TP,MT,FID'
   end
 end
