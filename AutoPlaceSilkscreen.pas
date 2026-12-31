@@ -1987,16 +1987,43 @@ begin
   IniFile.Free;
 end;
 
+// Returns NewText if it is a usable dimension (30mil, 0.8mm...), otherwise OldText.
+// StringToCoordUnit gives 0 for blank or garbage text, and can still return True
+// ('??'), so only accept a 0 that was really typed as one.
+function ValidCoordText(NewText: String; OldText: String): String;
+var
+  Coord: TCoord;
+  DisplayUnit: TUnit;
+begin
+  DisplayUnit := eImperial;
+  if StringToCoordUnit(NewText, Coord, DisplayUnit) and
+    ((Coord <> 0) or (Copy(NewText, 1, 1) = '0')) then
+    result := NewText
+  else
+    result := OldText;
+end;
+
+// Every value must be read so that a missing or damaged entry falls back to the
+// form default. Never assign ReadString to a Boolean: blank text raises an error.
 procedure ReadFromIniFile(AFileName: String);
 var
   IniFile: TIniFile;
+  WinTop, WinLeft: Integer;
 begin
   IniFile := TIniFile.Create(AFileName);
 
-  Form_PlaceSilk.Top := IniFile.ReadInteger('Window', 'Top',
-    Form_PlaceSilk.Top);
-  Form_PlaceSilk.Left := IniFile.ReadInteger('Window', 'Left',
-    Form_PlaceSilk.Left);
+  // Ignore a position that is off-screen (monitor unplugged since last run). The
+  // form is modal, so Altium would look hung with no visible window to close.
+  WinTop := IniFile.ReadInteger('Window', 'Top', Form_PlaceSilk.Top);
+  WinLeft := IniFile.ReadInteger('Window', 'Left', Form_PlaceSilk.Left);
+  if (WinTop > Screen.DesktopTop - 50) and
+    (WinTop < Screen.DesktopTop + Screen.DesktopHeight - 50) and
+    (WinLeft > Screen.DesktopLeft - 50) and
+    (WinLeft < Screen.DesktopLeft + Screen.DesktopWidth - 50) then
+  begin
+    Form_PlaceSilk.Top := WinTop;
+    Form_PlaceSilk.Left := WinLeft;
+  end;
 
   RG_Filter.ItemIndex := IniFile.ReadInteger('General', 'FilterOptions',
     RG_Filter.ItemIndex);
@@ -2010,14 +2037,14 @@ begin
     'TryAlteredRotation', TryAlteredRotationChk.Checked);
   FixedSizeChk.Checked := IniFile.ReadBool('General', 'FixedSizeEnabled',
     FixedSizeChk.Checked);
-  FixedSizeEdt.Text := IniFile.ReadString('General', 'FixedSize',
-    FixedSizeEdt.Text);
+  FixedSizeEdt.Text := ValidCoordText(IniFile.ReadString('General',
+    'FixedSize', FixedSizeEdt.Text), FixedSizeEdt.Text);
   FixedWidthChk.Checked := IniFile.ReadBool('General', 'FixedWidthEnabled',
     FixedWidthChk.Checked);
-  FixedWidthEdt.Text := IniFile.ReadString('General', 'FixedWidth',
-    FixedWidthEdt.Text);
-  PositionDeltaEdt.Text := IniFile.ReadString('General', 'PositionDelta',
-    PositionDeltaEdt.Text);
+  FixedWidthEdt.Text := ValidCoordText(IniFile.ReadString('General',
+    'FixedWidth', FixedWidthEdt.Text), FixedWidthEdt.Text);
+  PositionDeltaEdt.Text := ValidCoordText(IniFile.ReadString('General',
+    'PositionDelta', PositionDeltaEdt.Text), PositionDeltaEdt.Text);
   WiggleChk.Checked := IniFile.ReadBool('General', 'WiggleEnabled',
     WiggleChk.Checked);
   UnhideAllChk.Checked := IniFile.ReadBool('General', 'UnhideAllDesignators',
@@ -2028,21 +2055,21 @@ begin
     AutoHideEdt.Text);
 
   // I know about loops, but...
-  PositionsClb.Checked[0] := IniFile.ReadString('General', 'Position1',
+  PositionsClb.Checked[0] := IniFile.ReadBool('General', 'Position1',
     PositionsClb.Checked[0]);
-  PositionsClb.Checked[1] := IniFile.ReadString('General', 'Position2',
+  PositionsClb.Checked[1] := IniFile.ReadBool('General', 'Position2',
     PositionsClb.Checked[1]);
-  PositionsClb.Checked[2] := IniFile.ReadString('General', 'Position3',
+  PositionsClb.Checked[2] := IniFile.ReadBool('General', 'Position3',
     PositionsClb.Checked[2]);
-  PositionsClb.Checked[3] := IniFile.ReadString('General', 'Position4',
+  PositionsClb.Checked[3] := IniFile.ReadBool('General', 'Position4',
     PositionsClb.Checked[3]);
-  PositionsClb.Checked[4] := IniFile.ReadString('General', 'Position5',
+  PositionsClb.Checked[4] := IniFile.ReadBool('General', 'Position5',
     PositionsClb.Checked[4]);
-  PositionsClb.Checked[5] := IniFile.ReadString('General', 'Position6',
+  PositionsClb.Checked[5] := IniFile.ReadBool('General', 'Position6',
     PositionsClb.Checked[5]);
-  PositionsClb.Checked[6] := IniFile.ReadString('General', 'Position7',
+  PositionsClb.Checked[6] := IniFile.ReadBool('General', 'Position7',
     PositionsClb.Checked[6]);
-  PositionsClb.Checked[7] := IniFile.ReadString('General', 'Position8',
+  PositionsClb.Checked[7] := IniFile.ReadBool('General', 'Position8',
     PositionsClb.Checked[7]);
 
   IniFile.Free;
@@ -2066,8 +2093,6 @@ var
 begin
   HintLbl.Visible := True;
   HintLbl.Update;
-
-  MechLayerIDList.Free;
 
   Place_Selected := RG_Filter.ItemIndex = 1;
   Place_OverComp := RG_Failures.ItemIndex = 0;
@@ -2203,11 +2228,29 @@ begin
 
   HintLbl.Left := (Form_PlaceSilk.ClientWidth - HintLbl.Width) div 2;
 
-  ReadFromIniFile(ConfigFilename);
+  try
+    ReadFromIniFile(ConfigFilename);
+  except
+    // Unreadable settings must never stop the form from opening. Keep the
+    // defaults; every entry is rewritten when the form closes.
+  end;
 end;
 
 procedure TForm_PlaceSilk.Form_PlaceSilkClose(Sender: TObject;
   var Action: TCloseAction);
 begin
-  WriteToIniFile(ConfigFilename);
+  // Without a board Form_PlaceSilkCreate exits before loading the settings, so
+  // saving here would overwrite them with blanks (no positions checked)
+  if Board = nil then
+    Exit;
+
+  try
+    WriteToIniFile(ConfigFilename);
+  except
+    // Settings not saved (file locked or read-only), not worth an error
+  end;
+
+  // Freed here, not in BTN_RunClick: if a run fails the form stays open, and
+  // clicking Run again would free the list twice (access violation)
+  MechLayerIDList.Free;
 end;
